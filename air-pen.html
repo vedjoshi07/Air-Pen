@@ -1,0 +1,938 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Air Pen ✍️</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: #0a0a0f;
+    color: #fff;
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    overflow: hidden;
+    height: 100vh;
+    width: 100vw;
+  }
+
+  #app {
+    position: relative;
+    width: 100vw;
+    height: 100vh;
+  }
+
+  /* Camera feed - mirrored background */
+  #video {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    object-fit: cover;
+    transform: scaleX(-1);
+    opacity: 0.18;
+    z-index: 1;
+  }
+
+  /* Drawing canvas */
+  #drawCanvas {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    z-index: 2;
+  }
+
+  /* Overlay canvas for gesture debug and cursor */
+  #overlayCanvas {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    z-index: 3;
+    pointer-events: none;
+  }
+
+  /* Top bar */
+  #topbar {
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 20px;
+    background: linear-gradient(to bottom, rgba(0,0,0,0.75) 0%, transparent 100%);
+  }
+
+  #logo {
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: -0.5px;
+    background: linear-gradient(135deg, #a78bfa, #60a5fa, #34d399);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+  }
+
+  #status-pill {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: rgba(255,255,255,0.1);
+    border: 1px solid rgba(255,255,255,0.15);
+    border-radius: 99px;
+    padding: 6px 14px;
+    font-size: 13px;
+    font-weight: 500;
+    transition: all 0.3s;
+  }
+
+  #status-dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: #666;
+    transition: background 0.3s;
+  }
+  #status-dot.active { background: #34d399; box-shadow: 0 0 8px #34d39980; }
+  #status-dot.drawing { background: #60a5fa; box-shadow: 0 0 8px #60a5fa80; }
+  #status-dot.erasing { background: #f87171; box-shadow: 0 0 8px #f8717180; }
+  #status-dot.picking { background: #fbbf24; box-shadow: 0 0 8px #fbbf2480; }
+
+  .top-btn {
+    background: rgba(255,255,255,0.1);
+    border: 1px solid rgba(255,255,255,0.2);
+    color: #fff;
+    border-radius: 8px;
+    padding: 7px 14px;
+    font-size: 13px;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+  .top-btn:hover { background: rgba(255,255,255,0.2); }
+
+  /* Color palette sidebar */
+  #palette {
+    position: absolute;
+    right: 20px;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    align-items: center;
+  }
+
+  .color-swatch {
+    width: 40px; height: 40px;
+    border-radius: 50%;
+    cursor: pointer;
+    border: 3px solid transparent;
+    transition: all 0.2s;
+    position: relative;
+  }
+  .color-swatch.active {
+    border-color: #fff;
+    transform: scale(1.2);
+    box-shadow: 0 0 12px rgba(255,255,255,0.4);
+  }
+  .color-swatch:hover { transform: scale(1.15); }
+
+  /* Stroke size control */
+  #size-control {
+    position: absolute;
+    left: 20px;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    background: rgba(0,0,0,0.5);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 16px;
+    padding: 14px 10px;
+  }
+
+  #size-label {
+    font-size: 11px;
+    color: rgba(255,255,255,0.5);
+    writing-mode: vertical-rl;
+    text-orientation: mixed;
+    transform: rotate(180deg);
+    letter-spacing: 1px;
+    text-transform: uppercase;
+  }
+
+  #size-slider {
+    -webkit-appearance: none;
+    appearance: none;
+    writing-mode: vertical-lr;
+    direction: rtl;
+    width: 6px;
+    height: 120px;
+    background: rgba(255,255,255,0.15);
+    border-radius: 3px;
+    outline: none;
+    cursor: pointer;
+  }
+  #size-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 18px; height: 18px;
+    border-radius: 50%;
+    background: #fff;
+    cursor: pointer;
+  }
+
+  #size-display {
+    font-size: 12px;
+    font-weight: 600;
+    color: #fff;
+  }
+
+  /* Bottom gesture legend */
+  #legend {
+    position: absolute;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 10;
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    background: rgba(0,0,0,0.65);
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 16px;
+    padding: 10px 20px;
+  }
+
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+    color: rgba(255,255,255,0.7);
+  }
+
+  .legend-icon {
+    font-size: 18px;
+  }
+
+  .divider {
+    width: 1px;
+    height: 22px;
+    background: rgba(255,255,255,0.15);
+  }
+
+  /* Gesture toast */
+  #gesture-toast {
+    position: absolute;
+    top: 80px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 20;
+    background: rgba(0,0,0,0.8);
+    border: 1px solid rgba(255,255,255,0.2);
+    border-radius: 99px;
+    padding: 8px 20px;
+    font-size: 14px;
+    font-weight: 600;
+    opacity: 0;
+    transition: opacity 0.3s;
+    pointer-events: none;
+    white-space: nowrap;
+  }
+
+  /* Startup overlay */
+  #startup {
+    position: absolute;
+    inset: 0;
+    z-index: 100;
+    background: #0a0a0f;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 24px;
+  }
+
+  #startup-logo {
+    font-size: 48px;
+    font-weight: 800;
+    background: linear-gradient(135deg, #a78bfa, #60a5fa, #34d399);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+    letter-spacing: -1px;
+  }
+
+  #startup-tagline {
+    font-size: 16px;
+    color: rgba(255,255,255,0.5);
+    text-align: center;
+    max-width: 360px;
+    line-height: 1.6;
+  }
+
+  #start-btn {
+    background: linear-gradient(135deg, #a78bfa, #60a5fa);
+    border: none;
+    color: #fff;
+    border-radius: 12px;
+    padding: 14px 36px;
+    font-size: 16px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s;
+    letter-spacing: 0.3px;
+  }
+  #start-btn:hover { opacity: 0.9; transform: translateY(-1px); }
+
+  .gesture-cards {
+    display: flex;
+    gap: 16px;
+    margin-top: 8px;
+  }
+
+  .g-card {
+    background: rgba(255,255,255,0.05);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 12px;
+    padding: 14px 18px;
+    text-align: center;
+    width: 140px;
+  }
+
+  .g-emoji { font-size: 28px; display: block; margin-bottom: 6px; }
+  .g-title { font-size: 13px; font-weight: 600; color: #fff; }
+  .g-desc { font-size: 11px; color: rgba(255,255,255,0.45); margin-top: 4px; }
+
+  /* Color picker ring (shown when pinching) */
+  #color-ring {
+    position: absolute;
+    z-index: 15;
+    display: none;
+    pointer-events: none;
+  }
+
+  #loading-text {
+    font-size: 14px;
+    color: rgba(255,255,255,0.4);
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <video id="video" autoplay muted playsinline></video>
+  <canvas id="drawCanvas"></canvas>
+  <canvas id="overlayCanvas"></canvas>
+
+  <!-- Startup screen -->
+  <div id="startup">
+    <div id="startup-logo">✦ Air Pen</div>
+    <div id="startup-tagline">Draw in the air with your hand.<br>No stylus. No touch. Just gesture.</div>
+    <div class="gesture-cards">
+      <div class="g-card">
+        <span class="g-emoji">☝️</span>
+        <div class="g-title">Draw</div>
+        <div class="g-desc">Point with index finger</div>
+      </div>
+      <div class="g-card">
+        <span class="g-emoji">🖐️</span>
+        <div class="g-title">Erase</div>
+        <div class="g-desc">Open palm flat</div>
+      </div>
+      <div class="g-card">
+        <span class="g-emoji">🤌</span>
+        <div class="g-title">Pick Color</div>
+        <div class="g-desc">Pinch thumb + index</div>
+      </div>
+    </div>
+    <button id="start-btn" onclick="startApp()">Enable Camera & Start</button>
+    <div id="loading-text"></div>
+  </div>
+
+  <!-- Top bar -->
+  <div id="topbar">
+    <div id="logo">✦ Air Pen</div>
+    <div id="status-pill">
+      <div id="status-dot"></div>
+      <span id="status-text">Initialising…</span>
+    </div>
+    <div style="display:flex;gap:8px;">
+      <button class="top-btn" onclick="clearCanvas()">🗑 Clear</button>
+      <button class="top-btn" onclick="saveCanvas()">💾 Save</button>
+    </div>
+  </div>
+
+  <!-- Palette -->
+  <div id="palette"></div>
+
+  <!-- Size control -->
+  <div id="size-control">
+    <div id="size-label">Size</div>
+    <input type="range" id="size-slider" min="2" max="40" value="8" oninput="updateSize(this.value)">
+    <div id="size-display">8</div>
+  </div>
+
+  <!-- Gesture legend -->
+  <div id="legend">
+    <div class="legend-item"><span class="legend-icon">☝️</span> Draw</div>
+    <div class="divider"></div>
+    <div class="legend-item"><span class="legend-icon">🖐️</span> Erase</div>
+    <div class="divider"></div>
+    <div class="legend-item"><span class="legend-icon">🤌</span> Pick Color</div>
+    <div class="divider"></div>
+    <div class="legend-item"><span class="legend-icon">✌️</span> Lift to Pause</div>
+  </div>
+
+  <!-- Toast -->
+  <div id="gesture-toast"></div>
+
+  <!-- Color ring (radial menu when pinching) -->
+  <canvas id="color-ring" width="220" height="220"></canvas>
+</div>
+
+<!-- MediaPipe Hands -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+<script>
+// ─────────────────────────────────────────────
+// State
+// ─────────────────────────────────────────────
+const COLORS = [
+  '#ffffff', '#f87171', '#fb923c', '#fbbf24',
+  '#4ade80', '#34d399', '#60a5fa', '#818cf8',
+  '#e879f9', '#f472b6', '#000000'
+];
+const PALETTE_NAMES = [
+  'White','Red','Orange','Amber',
+  'Green','Teal','Blue','Indigo',
+  'Purple','Pink','Black'
+];
+
+let currentColor = '#60a5fa';
+let currentSize = 8;
+let isDrawing = false;
+let lastX = -1, lastY = -1;
+let gestureMode = 'idle'; // idle | drawing | erasing | picking
+let pinchStartTime = 0;
+let pinchActive = false;
+let colorRingVisible = false;
+let colorRingCX = 0, colorRingCY = 0;
+let selectedColorIndex = -1;
+let gestureToastTimer = null;
+let hands = null;
+let mpCamera = null;
+let frameW = 0, frameH = 0;
+
+// Smoothing
+let smoothX = -1, smoothY = -1;
+const SMOOTH = 0.55;
+
+// ─────────────────────────────────────────────
+// Canvas setup
+// ─────────────────────────────────────────────
+const drawCanvas = document.getElementById('drawCanvas');
+const overlayCanvas = document.getElementById('overlayCanvas');
+const dctx = drawCanvas.getContext('2d');
+const octx = overlayCanvas.getContext('2d');
+
+function resizeCanvases() {
+  frameW = window.innerWidth;
+  frameH = window.innerHeight;
+  drawCanvas.width = frameW;
+  drawCanvas.height = frameH;
+  overlayCanvas.width = frameW;
+  overlayCanvas.height = frameH;
+}
+window.addEventListener('resize', resizeCanvases);
+resizeCanvases();
+
+// ─────────────────────────────────────────────
+// Palette UI
+// ─────────────────────────────────────────────
+function buildPalette() {
+  const pal = document.getElementById('palette');
+  pal.innerHTML = '';
+  COLORS.forEach((c, i) => {
+    const s = document.createElement('div');
+    s.className = 'color-swatch' + (c === currentColor ? ' active' : '');
+    s.style.background = c;
+    if (c === '#ffffff') s.style.border = '3px solid rgba(255,255,255,0.3)';
+    if (c === '#000000') s.style.background = '#1a1a1a';
+    s.title = PALETTE_NAMES[i];
+    s.onclick = () => { currentColor = c; buildPalette(); showToast('🎨 ' + PALETTE_NAMES[i]); };
+    pal.appendChild(s);
+  });
+}
+buildPalette();
+
+// ─────────────────────────────────────────────
+// Size slider
+// ─────────────────────────────────────────────
+function updateSize(v) {
+  currentSize = parseInt(v);
+  document.getElementById('size-display').textContent = v;
+}
+
+// ─────────────────────────────────────────────
+// Toast
+// ─────────────────────────────────────────────
+function showToast(msg, duration = 1600) {
+  const toast = document.getElementById('gesture-toast');
+  toast.textContent = msg;
+  toast.style.opacity = '1';
+  clearTimeout(gestureToastTimer);
+  gestureToastTimer = setTimeout(() => { toast.style.opacity = '0'; }, duration);
+}
+
+// ─────────────────────────────────────────────
+// Canvas actions
+// ─────────────────────────────────────────────
+function clearCanvas() {
+  dctx.clearRect(0, 0, frameW, frameH);
+  showToast('🗑 Canvas cleared');
+}
+
+function saveCanvas() {
+  const link = document.createElement('a');
+  link.download = 'air-pen-' + Date.now() + '.png';
+  link.href = drawCanvas.toDataURL();
+  link.click();
+  showToast('💾 Saved!');
+}
+
+// ─────────────────────────────────────────────
+// Drawing logic
+// ─────────────────────────────────────────────
+function drawStroke(x, y) {
+  if (lastX < 0) { lastX = x; lastY = y; }
+
+  dctx.save();
+  dctx.globalCompositeOperation = 'source-over';
+  dctx.strokeStyle = currentColor;
+  dctx.lineWidth = currentSize;
+  dctx.lineCap = 'round';
+  dctx.lineJoin = 'round';
+
+  dctx.beginPath();
+  dctx.moveTo(lastX, lastY);
+  dctx.lineTo(x, y);
+  dctx.stroke();
+  dctx.restore();
+
+  lastX = x;
+  lastY = y;
+}
+
+function eraseAt(x, y) {
+  dctx.save();
+  dctx.globalCompositeOperation = 'destination-out';
+  dctx.beginPath();
+  dctx.arc(x, y, 40, 0, Math.PI * 2);
+  dctx.fill();
+  dctx.restore();
+}
+
+function liftPen() {
+  lastX = -1;
+  lastY = -1;
+}
+
+// ─────────────────────────────────────────────
+// Overlay rendering
+// ─────────────────────────────────────────────
+function drawCursor(x, y, mode) {
+  octx.clearRect(0, 0, frameW, frameH);
+
+  if (mode === 'drawing') {
+    // Pen cursor
+    octx.save();
+    octx.beginPath();
+    octx.arc(x, y, currentSize / 2 + 2, 0, Math.PI * 2);
+    octx.strokeStyle = currentColor;
+    octx.lineWidth = 2;
+    octx.stroke();
+    octx.beginPath();
+    octx.arc(x, y, 3, 0, Math.PI * 2);
+    octx.fillStyle = currentColor;
+    octx.fill();
+    octx.restore();
+  } else if (mode === 'erasing') {
+    // Eraser cursor
+    octx.save();
+    octx.beginPath();
+    octx.arc(x, y, 42, 0, Math.PI * 2);
+    octx.strokeStyle = 'rgba(248,113,113,0.8)';
+    octx.lineWidth = 2;
+    octx.setLineDash([5, 4]);
+    octx.stroke();
+    octx.restore();
+  } else if (mode === 'picking') {
+    drawColorRing(x, y);
+  } else {
+    // Idle cursor
+    octx.save();
+    octx.beginPath();
+    octx.arc(x, y, 8, 0, Math.PI * 2);
+    octx.strokeStyle = 'rgba(255,255,255,0.4)';
+    octx.lineWidth = 1.5;
+    octx.stroke();
+    octx.restore();
+  }
+}
+
+function drawColorRing(cx, cy) {
+  const R = 85;
+  const r = 22;
+  const n = COLORS.length;
+
+  octx.save();
+
+  // Background
+  octx.beginPath();
+  octx.arc(cx, cy, R + r + 8, 0, Math.PI * 2);
+  octx.fillStyle = 'rgba(0,0,0,0.65)';
+  octx.fill();
+
+  let closestIdx = -1;
+  let closestDist = Infinity;
+
+  COLORS.forEach((col, i) => {
+    const angle = (i / n) * Math.PI * 2 - Math.PI / 2;
+    const sx = cx + Math.cos(angle) * R;
+    const sy = cy + Math.sin(angle) * R;
+
+    // Check if finger is near this swatch
+    const dist = Math.hypot(sx - cx, sy - cy); // always R but track angle
+    const fingerAngle = Math.atan2(colorRingCY - cy, colorRingCX - cx);
+    const swatchAngle = angle;
+    let diff = Math.abs(fingerAngle - swatchAngle);
+    if (diff > Math.PI) diff = Math.PI * 2 - diff;
+    if (diff < closestDist) { closestDist = diff; closestIdx = i; }
+
+    const isSelected = i === selectedColorIndex;
+    const swatchR = isSelected ? r + 5 : r;
+
+    // Shadow/glow for selected
+    if (isSelected) {
+      octx.save();
+      octx.beginPath();
+      octx.arc(sx, sy, swatchR + 4, 0, Math.PI * 2);
+      octx.fillStyle = col + '66';
+      octx.fill();
+      octx.restore();
+    }
+
+    octx.beginPath();
+    octx.arc(sx, sy, swatchR, 0, Math.PI * 2);
+    octx.fillStyle = (col === '#000000') ? '#1a1a1a' : col;
+    octx.fill();
+    octx.strokeStyle = isSelected ? '#fff' : 'rgba(255,255,255,0.25)';
+    octx.lineWidth = isSelected ? 3 : 1;
+    octx.stroke();
+  });
+
+  // Center dot shows current color
+  octx.beginPath();
+  octx.arc(cx, cy, 16, 0, Math.PI * 2);
+  octx.fillStyle = currentColor;
+  octx.fill();
+  octx.strokeStyle = 'rgba(255,255,255,0.6)';
+  octx.lineWidth = 2;
+  octx.stroke();
+
+  // Indicator arrow line from center to closest
+  if (closestIdx >= 0) {
+    const angle = (closestIdx / n) * Math.PI * 2 - Math.PI / 2;
+    octx.beginPath();
+    octx.moveTo(cx, cy);
+    octx.lineTo(cx + Math.cos(angle) * (R - 30), cy + Math.sin(angle) * (R - 30));
+    octx.strokeStyle = 'rgba(255,255,255,0.3)';
+    octx.lineWidth = 1;
+    octx.stroke();
+  }
+
+  octx.restore();
+}
+
+// ─────────────────────────────────────────────
+// Gesture classification
+// ─────────────────────────────────────────────
+function getLandmarks(results) {
+  if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) return null;
+  return results.multiHandLandmarks[0];
+}
+
+function dist2D(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+function classifyGesture(lm) {
+  // Key landmarks
+  const wrist = lm[0];
+  const thumbTip = lm[4];
+  const indexTip = lm[8];
+  const indexMCP = lm[5];
+  const middleTip = lm[12];
+  const ringTip = lm[16];
+  const pinkyTip = lm[20];
+  const indexPIP = lm[6];
+  const middlePIP = lm[10];
+  const ringPIP = lm[14];
+  const pinkyPIP = lm[18];
+  const thumbIP = lm[3];
+
+  // Finger extended = tip above PIP (y is inverted in normalized space)
+  function extended(tip, pip) { return tip.y < pip.y - 0.02; }
+
+  const indexUp   = extended(indexTip, indexPIP);
+  const middleUp  = extended(middleTip, middlePIP);
+  const ringUp    = extended(ringTip, ringPIP);
+  const pinkyUp   = extended(pinkyTip, pinkyPIP);
+
+  // Pinch: thumb tip close to index tip
+  const pinchDist = dist2D(thumbTip, indexTip);
+  const isPinching = pinchDist < 0.07;
+
+  // Count extended fingers
+  const extCount = [indexUp, middleUp, ringUp, pinkyUp].filter(Boolean).length;
+
+  // ERASE: 4 fingers up (open palm), don't need to check thumb much
+  if (extCount >= 3) return 'erasing';
+
+  // DRAW: only index up, others down, not pinching
+  if (indexUp && !middleUp && !ringUp && !pinkyUp && !isPinching) return 'drawing';
+
+  // PICK: pinch gesture (index and thumb close)
+  if (isPinching && !middleUp && !ringUp && !pinkyUp) return 'picking';
+
+  return 'idle';
+}
+
+function getFingerTipPosition(lm) {
+  // Mirror X since video is mirrored
+  return {
+    x: (1 - lm[8].x) * frameW,
+    y: lm[8].y * frameH
+  };
+}
+
+function getPalmPosition(lm) {
+  // Centre of palm (wrist + middle MCP avg)
+  const wx = (1 - ((lm[0].x + lm[9].x) / 2)) * frameW;
+  const wy = ((lm[0].y + lm[9].y) / 2) * frameH;
+  return { x: wx, y: wy };
+}
+
+function getPinchMidpoint(lm) {
+  const mx = (1 - ((lm[4].x + lm[8].x) / 2)) * frameW;
+  const my = ((lm[4].y + lm[8].y) / 2) * frameH;
+  return { x: mx, y: my };
+}
+
+// ─────────────────────────────────────────────
+// Status bar
+// ─────────────────────────────────────────────
+const statusTexts = {
+  idle:    'Ready',
+  drawing: '✏️ Drawing',
+  erasing: '🧹 Erasing',
+  picking: '🎨 Pick Color',
+  lost:    'No hand detected'
+};
+const statusDotClasses = {
+  idle: 'active',
+  drawing: 'drawing',
+  erasing: 'erasing',
+  picking: 'picking',
+  lost: ''
+};
+
+let lastToastedGesture = '';
+
+function updateStatus(mode) {
+  const dot = document.getElementById('status-dot');
+  const text = document.getElementById('status-text');
+  dot.className = 'status-dot ' + (statusDotClasses[mode] || '');
+  dot.id = 'status-dot';
+  dot.className = statusDotClasses[mode] || '';
+  text.textContent = statusTexts[mode] || 'Ready';
+
+  if (mode !== lastToastedGesture && mode !== 'idle' && mode !== 'lost') {
+    const msgs = {
+      drawing: '✏️ Drawing mode',
+      erasing: '🧹 Erase mode',
+      picking: '🎨 Color picker'
+    };
+    if (msgs[mode]) showToast(msgs[mode], 1200);
+    lastToastedGesture = mode;
+  }
+  if (mode === 'idle' || mode === 'lost') lastToastedGesture = '';
+}
+
+// ─────────────────────────────────────────────
+// Color ring selection from angle
+// ─────────────────────────────────────────────
+function getColorRingIndex(cx, cy, fx, fy) {
+  const angle = Math.atan2(fy - cy, fx - cx);
+  const n = COLORS.length;
+  let idx = Math.round(((angle + Math.PI / 2) / (Math.PI * 2)) * n);
+  if (idx < 0) idx += n;
+  if (idx >= n) idx -= n;
+  return idx;
+}
+
+// ─────────────────────────────────────────────
+// MediaPipe result handler
+// ─────────────────────────────────────────────
+let prevGesture = 'idle';
+let pickModeStart = 0;
+let pickCX = 0, pickCY = 0;
+let pickConfirmed = false;
+const PICK_HOLD_TIME = 800; // ms
+
+function onResults(results) {
+  const lm = getLandmarks(results);
+  octx.clearRect(0, 0, frameW, frameH);
+
+  if (!lm) {
+    updateStatus('lost');
+    liftPen();
+    gestureMode = 'idle';
+    return;
+  }
+
+  const gesture = classifyGesture(lm);
+  gestureMode = gesture;
+  updateStatus(gesture);
+
+  if (gesture === 'drawing') {
+    const pos = getFingerTipPosition(lm);
+
+    // Smooth
+    if (smoothX < 0) { smoothX = pos.x; smoothY = pos.y; }
+    smoothX = smoothX * SMOOTH + pos.x * (1 - SMOOTH);
+    smoothY = smoothY * SMOOTH + pos.y * (1 - SMOOTH);
+
+    drawStroke(smoothX, smoothY);
+    drawCursor(smoothX, smoothY, 'drawing');
+    pickConfirmed = false;
+
+  } else if (gesture === 'erasing') {
+    const pos = getPalmPosition(lm);
+    if (smoothX < 0) { smoothX = pos.x; smoothY = pos.y; }
+    smoothX = smoothX * SMOOTH + pos.x * (1 - SMOOTH);
+    smoothY = smoothY * SMOOTH + pos.y * (1 - SMOOTH);
+
+    eraseAt(smoothX, smoothY);
+    drawCursor(smoothX, smoothY, 'erasing');
+    liftPen();
+    pickConfirmed = false;
+
+  } else if (gesture === 'picking') {
+    const pos = getPinchMidpoint(lm);
+    if (smoothX < 0) { smoothX = pos.x; smoothY = pos.y; }
+    smoothX = smoothX * 0.3 + pos.x * 0.7;
+    smoothY = smoothY * 0.3 + pos.y * 0.7;
+
+    if (prevGesture !== 'picking') {
+      pickCX = smoothX;
+      pickCY = smoothY;
+      pickModeStart = Date.now();
+      pickConfirmed = false;
+    }
+
+    colorRingCX = smoothX;
+    colorRingCY = smoothY;
+    selectedColorIndex = getColorRingIndex(pickCX, pickCY, smoothX, smoothY);
+
+    // Show ring after short hold
+    const held = Date.now() - pickModeStart;
+    if (held > 250) {
+      drawColorRing(pickCX, pickCY);
+    }
+
+    liftPen();
+
+  } else {
+    // idle
+    const pos = getFingerTipPosition(lm);
+    if (smoothX < 0) { smoothX = pos.x; smoothY = pos.y; }
+    smoothX = smoothX * SMOOTH + pos.x * (1 - SMOOTH);
+    smoothY = smoothY * SMOOTH + pos.y * (1 - SMOOTH);
+    drawCursor(smoothX, smoothY, 'idle');
+    liftPen();
+  }
+
+  // Confirm color pick when releasing pinch
+  if (prevGesture === 'picking' && gesture !== 'picking') {
+    if (selectedColorIndex >= 0 && selectedColorIndex < COLORS.length) {
+      currentColor = COLORS[selectedColorIndex];
+      buildPalette();
+      showToast('🎨 ' + PALETTE_NAMES[selectedColorIndex]);
+    }
+    selectedColorIndex = -1;
+  }
+
+  prevGesture = gesture;
+}
+
+// ─────────────────────────────────────────────
+// App startup
+// ─────────────────────────────────────────────
+async function startApp() {
+  const btn = document.getElementById('start-btn');
+  const loading = document.getElementById('loading-text');
+  btn.disabled = true;
+  btn.textContent = 'Loading MediaPipe…';
+  loading.textContent = 'Initialising hand tracking...';
+
+  try {
+    hands = new Hands({
+      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+    });
+
+    hands.setOptions({
+      maxNumHands: 1,
+      modelComplexity: 1,
+      minDetectionConfidence: 0.7,
+      minTrackingConfidence: 0.6
+    });
+
+    hands.onResults(onResults);
+
+    const video = document.getElementById('video');
+    mpCamera = new Camera(video, {
+      onFrame: async () => {
+        await hands.send({ image: video });
+      },
+      width: 1280,
+      height: 720
+    });
+
+    await mpCamera.start();
+
+    // All good — hide startup
+    document.getElementById('startup').style.transition = 'opacity 0.5s';
+    document.getElementById('startup').style.opacity = '0';
+    setTimeout(() => {
+      document.getElementById('startup').style.display = 'none';
+    }, 500);
+
+    updateStatus('idle');
+    showToast('✦ Air Pen ready — point your finger to draw!', 2500);
+
+  } catch (err) {
+    loading.textContent = '❌ Error: ' + err.message;
+    btn.disabled = false;
+    btn.textContent = 'Retry';
+    console.error(err);
+  }
+}
+</script>
+</body>
+</html>
